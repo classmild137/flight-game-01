@@ -300,7 +300,10 @@ function drawEnd(won) {
   ctx.font = '20px system-ui, sans-serif'; ctx.fillStyle = '#f4ead2';
   if (won) {
     ctx.fillText(`Touchdown: ${S.grade}`, W / 2, cy - 56);
-    ctx.fillText(`Rings 8/8 · Time ${fmtTime(S.elapsed)}`, W / 2, cy - 22);
+    const par = S.elapsed < 210 ? 'under par — the valley salutes you'
+      : S.elapsed < 300 ? 'on par for the dawn patrol'
+      : 'a leisurely patrol, but home safe';
+    ctx.fillText(`Rings 8/8 · Time ${fmtTime(S.elapsed)} · ${par}`, W / 2, cy - 22);
   } else {
     ctx.fillText(S.crashReason, W / 2, cy - 52);
     ctx.fillText(`Rings ${S.nextRing}/8 · Time ${fmtTime(S.elapsed)}`, W / 2, cy - 18);
