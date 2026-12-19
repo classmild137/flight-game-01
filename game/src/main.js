@@ -1,6 +1,11 @@
-// Skyward Rings — Dawn Patrol. Fly 8 rings over a dawn valley, then land.
+// Skyward Rings — Dawn Patrol v2. Fly 8 rings over a dawn valley, then land.
+// Chase or cockpit view, full HUD, stall/overspeed/crash, graded touchdown,
+// procedural audio, keyboard + mouse, offline static, no libraries.
 import { terrainH, RINGS, RUNWAY, WATER_Y, onRunway, ringPassed, landingGrade } from './world.js';
-import { Camera, drawSky, drawTerrain, drawRunway, drawTrees, drawRings } from './render.js';
+import {
+  Camera, drawSky, drawTerrain, drawRunway, drawTrees, drawRings,
+  drawVillage, drawBalloons, drawPlaneShadow, drawGrade,
+} from './render.js';
 import { drawPlane } from './plane.js';
 import { drawHUD, drawCockpit, fmtTime } from './hud.js';
 import { Sound } from './audio.js';
@@ -11,7 +16,6 @@ const statusEl = document.getElementById('status');
 const params = new URLSearchParams(location.search);
 const shot = params.get('shot');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const D2R = Math.PI / 180;
 const sound = new Sound();
 
 let W = 1280, H = 720;
@@ -31,12 +35,26 @@ const S = {
   flash: 0, flashText: '', grade: '', crashReason: '', shake: 0,
   best: Number(localStorage.getItem('skyward-best') || 0),
 };
+// Sparkle burst when a ring is threaded; streaks at speed.
+const particles = [];
+function burst(n = 42) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * 260;
+    particles.push({
+      x: W / 2, y: H / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40,
+      life: 0.9 + Math.random() * 0.7, age: 0,
+      col: ['#ffd166', '#fff3d6', '#ffb37a', '#8fe3ff'][i % 4],
+      r: 2 + Math.random() * 3.4,
+    });
+  }
+}
 function reset() {
   Object.assign(S, {
     mode: 'play', x: 1500, y: 320, z: 1750, hdg: 0, pitch: 0.02, roll: 0,
     speedKt: 118, throttle: 0.72, vsFpm: 0, elapsed: 0, nextRing: 0,
-    score: 0, flash: 0, grade: '', crashReason: '', shake: 0,
+    score: 0, flash: 0, grade: '', crashReason: '', shake: 0, cockpit: false,
   });
+  particles.length = 0;
   announce('Dawn patrol started. Fly through ring 1.');
 }
 function announce(m) { statusEl.textContent = m; }
@@ -46,19 +64,19 @@ function stage(name) {
   S.t = 12.4;
   if (name === 'title') {
     S.mode = 'title';
-    Object.assign(S, { x: 1080, y: 300, z: 420, hdg: 0.42, pitch: 0.04, roll: 0.26, speedKt: 122, throttle: 0.74, nextRing: 0, score: 0, elapsed: 0 });
+    Object.assign(S, { x: 1000, y: 352, z: 430, hdg: 0.50, pitch: 0.05, roll: 0.30, speedKt: 124, throttle: 0.76, nextRing: 0, score: 0, elapsed: 0, vsFpm: 380 });
   } else if (name === 'rings' || name === 'cover') {
-    // Chase view closing on ring 3 over the ridge, two rings banked.
-    const r = RINGS[1];
+    // Cover: banked chase closing on ring 1 over the lake at sunrise,
+    // sun and god rays ahead-right, islands and coast below.
     S.mode = 'play';
-    Object.assign(S, { x: r.x + 330, y: r.y - 72, z: r.z + 470, hdg: Math.atan2(r.x - (r.x + 330), -(r.z - (r.z + 470))) - 0.21, pitch: 0.07, roll: 0.34, speedKt: 126, throttle: 0.78, nextRing: 1, score: 1250, elapsed: 41 });
+    Object.assign(S, { x: 1175, y: 306, z: 185, hdg: 0.37, pitch: 0.06, roll: 0.36, speedKt: 128, throttle: 0.80, nextRing: 0, score: 0, elapsed: 14, vsFpm: 640 });
   } else if (name === 'cockpit') {
-    const r = RINGS[0];
     S.mode = 'play'; S.cockpit = true;
-    Object.assign(S, { x: r.x - 60, y: r.y + 18, z: r.z + 640, hdg: 0.06, pitch: 0.0, roll: -0.14, speedKt: 121, throttle: 0.76, nextRing: 0, score: 0, elapsed: 21 });
+    Object.assign(S, { x: 1415, y: 316, z: 430, hdg: 0.07, pitch: 0.01, roll: -0.13, speedKt: 121, throttle: 0.76, nextRing: 0, score: 0, elapsed: 21, vsFpm: 140 });
   } else if (name === 'landing') {
+    // On the centreline, gear down, sequenced flashers leading to the strip.
     S.mode = 'play';
-    Object.assign(S, { x: RUNWAY.x - 270, y: 132, z: RUNWAY.z + 880, hdg: 0.16, pitch: -0.04, roll: 0.1, speedKt: 79, throttle: 0.34, nextRing: 8, score: 9600, elapsed: 246 });
+    Object.assign(S, { x: RUNWAY.x - 300, y: 86, z: RUNWAY.z + 880, hdg: 0.02, pitch: -0.045, roll: 0.18, speedKt: 79, throttle: 0.34, nextRing: 8, score: 9600, elapsed: 246, vsFpm: -430 });
   }
   updateTarget();
 }
@@ -100,22 +118,25 @@ window.addEventListener('pointerup', () => { mouseSteer = null; });
 
 function step(dt) {
   S.t += dt;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 130 * dt;
+    if (p.age > p.life) particles.splice(i, 1);
+  }
   if (S.mode === 'title') {
-    // Slow orbit for the briefing backdrop.
     const a = S.t * 0.07;
-    S.x = 300 + Math.cos(a) * 1500; S.z = Math.sin(a) * 1500;
-    S.y = 430 + Math.sin(S.t * 0.23) * 40;
+    S.x = 500 + Math.cos(a) * 1250; S.z = -150 + Math.sin(a) * 1250;
+    S.y = 400 + Math.sin(S.t * 0.23) * 42;
     S.hdg = Math.atan2(-Math.sin(a), -Math.cos(a)) + Math.PI;
-    S.roll = 0.24; S.pitch = 0.02; S.speedKt = 122;
+    S.roll = 0.26; S.pitch = 0.02; S.speedKt = 122; S.vsFpm = 300;
     updateTarget();
     return;
   }
   if (S.mode !== 'play') return;
   S.elapsed += dt;
-  // Controls
   let pitchIn = 0, rollIn = 0;
-  if (keys.has('arrowup') || keys.has('w')) pitchIn -= 1;   // push: nose down
-  if (keys.has('arrowdown') || keys.has('s')) pitchIn += 1; // pull: nose up
+  if (keys.has('arrowup') || keys.has('w')) pitchIn -= 1;
+  if (keys.has('arrowdown') || keys.has('s')) pitchIn += 1;
   if (keys.has('arrowleft') || keys.has('a')) rollIn -= 1;
   if (keys.has('arrowright') || keys.has('d')) rollIn += 1;
   if (mouseSteer) {
@@ -128,12 +149,11 @@ function step(dt) {
   const targetRoll = clamp(rollIn, -1, 1) * 0.95;
   S.roll += (targetRoll - S.roll) * Math.min(1, dt * 3.2);
   S.pitch = clamp(S.pitch + pitchIn * dt * 0.4, -0.52, 0.46);
-  if (!pitchIn) S.pitch += (0.01 - S.pitch) * dt * 0.32; // gentle stability
+  if (!pitchIn) S.pitch += (0.01 - S.pitch) * dt * 0.32;
   S.stall = S.speedKt < 56;
   if (S.stall) { S.pitch = clamp(S.pitch - dt * 0.5, -0.55, 0.46); if (Math.floor(S.t * 2) !== Math.floor((S.t - dt) * 2)) sound.beep(); }
   S.overspeed = S.speedKt > 172;
   S.shake = S.overspeed ? 3.2 : S.stall ? 1.6 : 0;
-  // Flight model (arcade-honest): thrust, drag, gravity along flight path.
   const targetKt = 34 + S.throttle * 138 - Math.sin(S.pitch) * 95 - (brake ? 34 : 0);
   S.speedKt += (targetKt - S.speedKt) * Math.min(1, dt * 0.55);
   S.speedKt = clamp(S.speedKt, 28, 196);
@@ -147,7 +167,6 @@ function step(dt) {
   S.vsFpm = dt > 0 ? ((S.y - prevY) / dt) * 196.85 : 0;
   S.lowAlt = S.y - Math.max(terrainH(S.x, S.z), WATER_Y) < 90;
   updateTarget();
-  // Ring capture
   if (S.nextRing < RINGS.length && ringPassed(S.x, S.y, S.z, RINGS[S.nextRing])) {
     S.nextRing++;
     const bonus = 1000 + Math.max(0, 300 - Math.floor(S.elapsed));
@@ -155,11 +174,11 @@ function step(dt) {
     S.flash = 1.6;
     S.flashText = S.nextRing >= 8 ? 'ALL RINGS! NOW LAND ON THE STRIP ✈' : `RING ${S.nextRing} ✓  +${bonus}`;
     sound.chime();
+    burst();
     announce(S.flashText);
     updateTarget();
   }
   if (S.flash > 0) S.flash -= dt;
-  // Ground contact: landing, ditching, or crash.
   const ground = Math.max(terrainH(S.x, S.z), WATER_Y);
   if (S.y <= ground + 2.2) {
     if (onRunway(S.x, S.z) && S.nextRing >= 8) {
@@ -170,6 +189,7 @@ function step(dt) {
         S.score += Math.max(0, 1800 - Math.floor(S.elapsed) * 4);
         if (S.score > S.best) { S.best = S.score; localStorage.setItem('skyward-best', String(S.best)); }
         sound.thud(); sound.fanfare();
+        burst(70);
         announce(`Landed. ${grade}. Score ${S.score}.`);
         return;
       }
@@ -182,7 +202,7 @@ function step(dt) {
       crash('Terrain wins this round. Watch the altitude tape.');
     }
   }
-  sound.update(S.throttle, S.speedKt, true);
+  sound.update(S.throttle, S.speedKt, true, dt);
 }
 function crash(reason) {
   S.mode = 'crash'; S.crashReason = reason; S.shake = 9;
@@ -211,28 +231,56 @@ function draw() {
       S.hdg, S.pitch * 0.72 - 0.045, S.roll * 0.55);
   }
   drawSky(ctx, W, H, cam, S.t);
-  drawTerrain(ctx, cam);
+  drawBalloons(ctx, cam, S.t);
+  drawTerrain(ctx, cam, S.t);
+  drawVillage(ctx, cam, S.t);
   drawTrees(ctx, cam);
   drawRunway(ctx, cam, S.t, S.nextRing >= 8);
-  drawRings(ctx, cam, S.nextRing, S.t);
+  drawRings(ctx, cam, S.nextRing, S.t, S.mode !== 'title');
+  if (!(S.cockpit && S.mode !== 'title')) drawPlaneShadow(ctx, cam, S.x, S.y, S.z, S.roll);
+  // Speed streaks rushing past the frame edges
+  if (S.mode === 'play' && S.speedKt > 105) {
+    const n = Math.floor((S.speedKt - 100) / 6);
+    ctx.strokeStyle = 'rgba(255,244,230,0.34)'; ctx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const f = ((S.t * 2.6 + i * 0.618) % 1);
+      const side = i % 2 ? 1 : -1;
+      const ex = side < 0 ? f * W * 0.16 : W - f * W * 0.16;
+      const ey = H * (0.14 + ((i * 37) % 70) / 100);
+      ctx.lineWidth = 1.6 + f * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - side * (26 + f * 54), ey + 5);
+      ctx.stroke();
+    }
+  }
   if (S.cockpit && S.mode !== 'title') {
     drawCockpit(ctx, W, H, S, S.t);
     drawHUD(ctx, W, H, S);
   } else {
-    const planeScale = clamp(H / 720, 0.7, 1.25);
-    drawPlane(ctx, W / 2, S.mode === 'title' ? H * 0.465 : H * 0.585, planeScale, S.roll, S.pitch, S.t, S.throttle);
+    const planeScale = clamp(H / 720, 0.7, 1.25) * (S.mode === 'title' ? 1.12 : 1.22);
+    drawPlane(ctx, W / 2, S.mode === 'title' ? H * 0.44 : H * 0.585, planeScale, S.roll, S.pitch, S.t, S.throttle);
     if (S.mode !== 'title') drawHUD(ctx, W, H, S);
   }
+  // Particles
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(1 - p.age / p.life, 0, 1);
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
   if (S.flash > 0 && S.mode === 'play') {
     ctx.globalAlpha = clamp(S.flash, 0, 1);
     ctx.font = 'bold 34px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(16,20,38,0.55)';
+    ctx.fillStyle = 'rgba(16,20,38,0.58)';
     const tw = ctx.measureText(S.flashText).width + 56;
     ctx.beginPath(); ctx.roundRect(W / 2 - tw / 2, H * 0.3 - 30, tw, 60, 14); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.6)'; ctx.lineWidth = 1.6; ctx.stroke();
     ctx.fillStyle = '#ffd166';
     ctx.fillText(S.flashText, W / 2, H * 0.3 + 1);
     ctx.globalAlpha = 1;
   }
+  drawGrade(ctx, W, H);
   if (S.mode === 'title') drawTitle();
   if (S.mode === 'pause') overlay('PAUSED', 'P or Esc to resume · C cockpit · M mute');
   if (S.mode === 'win') drawEnd(true);
@@ -242,25 +290,32 @@ function draw() {
 function panelBox(wBox, hBox) { return panelBoxAt(wBox, hBox, H / 2); }
 function panelBoxAt(wBox, hBox, centreY) {
   const x = W / 2 - wBox / 2, y = centreY - hBox / 2;
-  ctx.fillStyle = 'rgba(14,18,36,0.78)';
-  ctx.strokeStyle = 'rgba(255,209,102,0.55)'; ctx.lineWidth = 2;
+  const g = ctx.createLinearGradient(x, y, x, y + hBox);
+  g.addColorStop(0, 'rgba(22,27,52,0.82)');
+  g.addColorStop(1, 'rgba(12,16,34,0.84)');
+  ctx.fillStyle = g;
+  ctx.strokeStyle = 'rgba(255,209,102,0.6)'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.roundRect(x, y, wBox, hBox, 20); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,214,0.16)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(x + 4, y + 4, wBox - 8, hBox - 8, 16); ctx.stroke();
   return { x, y };
 }
 function drawTitle() {
-  ctx.fillStyle = 'rgba(20,16,44,0.28)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(20,16,44,0.22)'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.font = '900 84px system-ui, sans-serif';
-  ctx.fillText('SKYWARD RINGS', W / 2 + 3, H * 0.2 + 3);
-  const g = ctx.createLinearGradient(0, H * 0.12, 0, H * 0.24);
-  g.addColorStop(0, '#fff3d6'); g.addColorStop(0.55, '#ffd166'); g.addColorStop(1, '#ff9a6a');
+  ctx.font = '900 86px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.fillText('SKYWARD RINGS', W / 2 + 3, H * 0.175 + 3);
+  const g = ctx.createLinearGradient(0, H * 0.09, 0, H * 0.21);
+  g.addColorStop(0, '#fff6da'); g.addColorStop(0.55, '#ffd166'); g.addColorStop(1, '#ff9a6a');
   ctx.fillStyle = g;
-  ctx.fillText('SKYWARD RINGS', W / 2, H * 0.2);
+  ctx.fillText('SKYWARD RINGS', W / 2, H * 0.175);
   ctx.font = 'bold 27px system-ui, sans-serif'; ctx.fillStyle = '#ffe9c4';
-  ctx.fillText('—  D A W N   P A T R O L  —', W / 2, H * 0.2 + 48);
-  const { y } = panelBoxAt(660, 252, H * 0.765);
-  const cy = y + 252 / 2;
+  ctx.shadowColor = 'rgba(20,16,40,0.75)'; ctx.shadowBlur = 6;
+  ctx.fillText('—  D A W N   P A T R O L  —', W / 2, H * 0.175 + 48);
+  ctx.shadowBlur = 0;
+  const { y } = panelBoxAt(680, 238, H * 0.79);
+  const cy = y + 238 / 2;
   ctx.font = '19px system-ui, sans-serif'; ctx.fillStyle = '#f4ead2';
   const lines = [
     'Eight golden rings hang over the valley at first light.',
@@ -270,14 +325,14 @@ function drawTitle() {
     'Shift / R  throttle up    Ctrl / F  throttle down    Space  brake',
     'Drag mouse to steer · C cockpit · P pause · M mute',
   ];
-  lines.forEach((ln, i) => ctx.fillText(ln, W / 2, cy - 78 + i * 30));
+  lines.forEach((ln, i) => ctx.fillText(ln, W / 2, cy - 82 + i * 29));
   const pulse = 0.75 + Math.sin(S.t * 3.4) * 0.25;
   ctx.font = 'bold 26px system-ui, sans-serif';
   ctx.fillStyle = `rgba(255,209,102,${pulse})`;
-  ctx.fillText('▶  PRESS ENTER OR CLICK TO FLY', W / 2, cy + 108);
+  ctx.fillText('▶  PRESS ENTER OR CLICK TO FLY', W / 2, cy + 102);
   if (S.best) {
     ctx.font = 'bold 16px system-ui, sans-serif'; ctx.fillStyle = '#aef0c0';
-    ctx.fillText(`BEST PATROL  ${S.best}`, W / 2, H - 34);
+    ctx.fillText(`BEST PATROL  ${S.best}`, W / 2, H - 26);
   }
 }
 function overlay(title, sub) {
@@ -333,6 +388,7 @@ window.__skyward = {
     out.push(['runway contains centre', onRunway(RUNWAY.x, RUNWAY.z) === true]);
     out.push(['off-strip is not runway', onRunway(0, 0) === false]);
     out.push(['terrain finite', Number.isFinite(terrainH(123, -456))]);
+    out.push(['sea is water', terrainH(3400, 0) < WATER_Y]);
     out.push(['8 rings', RINGS.length === 8]);
     const fails = out.filter(([, ok]) => !ok).map(([n]) => n);
     return { pass: out.length - fails.length, total: out.length, fails };

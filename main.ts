@@ -1,15 +1,16 @@
-// Skyward Rings — Dawn Patrol, a best-flight-game entry (Node 22, standard
-// library only). The game is this directory's game/ folder: plain static
-// files a desktop browser loads offline (game/index.html plus its ES modules
-// world/render/plane/hud/audio/main, no library, no network request). You
-// thread eight glowing rings over a dawn valley in a scarlet tourer — chase
-// or cockpit view, full HUD with compass, tapes, horizon and minimap — then
-// land on the coastal strip for a graded touchdown. This program hands the
-// game in: it copies game/ and screenshots/ from beside this file to
-// /output and writes /output/dossier.json, the summary the judge reads,
-// with the vendored make.fun library. The four screenshots (cover ring
-// chase, cockpit, landing approach, title) are real renders of the game's
-// own staged ?shot= states.
+// Skyward Rings — Dawn Patrol v2, a best-flight-game entry (Node 22,
+// standard library only). The game is this directory's game/ folder: plain
+// static files a desktop browser loads offline (game/index.html plus its ES
+// modules world/render/plane/hud/audio/main, no library, no network
+// request). You thread eight glowing rings over a dawn valley — lake,
+// islands, coast, village and snow peaks, chase or cockpit view, full HUD
+// with compass, tapes, horizon and minimap — then land on the coastal strip
+// for a graded touchdown. This program hands the game in: it copies game/
+// and screenshots/ from beside this file to /output and writes
+// /output/dossier.json, the summary the judge reads, with the vendored
+// make.fun library. The four screenshots (cover ring chase at sunrise,
+// cockpit, landing approach, title) are real renders of the game's own
+// staged ?shot= states.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
